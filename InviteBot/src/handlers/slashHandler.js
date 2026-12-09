@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Collection } = require('discord.js');
 
-module.exports = (client) => {
+async function loadSlashCommands(client) {
   client.slashCommands = new Collection();
 
   const commandsPath = path.join(__dirname, '..', 'commands', 'slash');
@@ -20,6 +20,7 @@ module.exports = (client) => {
     const filePath = path.join(commandsPath, file);
 
     try {
+      delete require.cache[require.resolve(filePath)];
       const command = require(filePath);
 
       if (!command.data?.name || typeof command.execute !== 'function') {
@@ -33,5 +34,9 @@ module.exports = (client) => {
     }
   }
 
-  console.log(`[Slash Handler] Loaded ${client.slashCommands.size} slash commands.`);
-};
+  console.log(
+    `[Slash Handler] Loaded ${client.slashCommands.size} slash commands.`
+  );
+}
+
+module.exports = { loadSlashCommands };

@@ -1,41 +1,35 @@
-
-const { Events } = require("discord.js");
-
 module.exports = {
-  name: Events.InteractionCreate,
+  name: 'interactionCreate',
 
-  async execute(interaction, client) {
+  async execute(interaction) {
     if (!interaction.isChatInputCommand()) return;
 
-    const command = client.slashCommands.get(
+    const command = interaction.client.slashCommands?.get(
       interaction.commandName
     );
 
     if (!command) {
       return interaction.reply({
-        content: "❌ Command not found.",
-        ephemeral: true,
+        content: 'This command is not loaded. Please contact the bot owner.',
+        ephemeral: true
       });
     }
 
     try {
-      await command.execute(interaction, client);
+      await command.execute(interaction);
     } catch (error) {
-      console.error(
-        `Slash command error (${interaction.commandName}):`,
-        error
-      );
+      console.error(`[Slash Command Error: ${interaction.commandName}]`, error);
 
-      const response = {
-        content: "❌ Command execute karte waqt error aaya.",
-        ephemeral: true,
+      const reply = {
+        content: 'There was an error while running this command.',
+        ephemeral: true
       };
 
       if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(response).catch(() => {});
+        await interaction.followUp(reply).catch(() => {});
       } else {
-        await interaction.reply(response).catch(() => {});
+        await interaction.reply(reply).catch(() => {});
       }
     }
-  },
+  }
 };

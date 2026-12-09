@@ -1,4 +1,3 @@
-
 const {
   Client,
   GatewayIntentBits,
@@ -8,7 +7,7 @@ const {
 
 const config = require("./config");
 
-if (!config.bot.token || config.bot.token === "YOUR_BOT_TOKEN") {
+if (!config.bot?.token || config.bot.token === "YOUR_BOT_TOKEN") {
   console.error("ERROR: BOT_TOKEN is missing in .env");
   process.exit(1);
 }

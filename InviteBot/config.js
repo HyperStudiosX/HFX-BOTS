@@ -1,41 +1,26 @@
+require('dotenv').config();
 
-require("dotenv").config();
+module.exports = {
+  token: process.env.BOT_TOKEN,
+  clientId: process.env.CLIENT_ID,
+  guildId: process.env.GUILD_ID || null,
 
-const config = {
-  bot: {
-    token: process.env.BOT_TOKEN,
-    clientId: process.env.CLIENT_ID,
-    ownerId: process.env.OWNER_ID,
-    name: process.env.BOT_NAME || "HFX Invite Tracker",
-  },
+  prefix: process.env.PREFIX || '.',
+  botName: process.env.BOT_NAME || 'HFX Invite Tracker',
+  ownerId: process.env.OWNER_ID || '',
 
-  commands: {
-    prefix: process.env.PREFIX || ".",
-  },
+  databasePath: process.env.DATABASE_PATH || './data/invites.db',
 
-  database: {
-    path: process.env.DATABASE_PATH || "./data/invites.db",
-  },
+  inviteLogChannelId: process.env.INVITE_LOG_CHANNEL_ID || '',
+  suspiciousLogChannelId: process.env.SUSPICIOUS_LOG_CHANNEL_ID || '',
 
-  invites: {
-    logChannelId: process.env.INVITE_LOG_CHANNEL_ID || null,
-    joinLogs: process.env.INVITE_JOIN_LOG !== "false",
-    leaveLogs: process.env.INVITE_LEAVE_LOG !== "false",
-  },
+  minAccountAgeDays: Number.parseInt(
+    process.env.MIN_ACCOUNT_AGE_DAYS || '7',
+    10
+  ),
 
-  detection: {
-    minAccountAgeDays: Number(
-      process.env.MIN_ACCOUNT_AGE_DAYS || 7
-    ),
-
-    suspiciousJoinWindowSeconds: Number(
-      process.env.SUSPICIOUS_JOIN_WINDOW_SECONDS || 60
-    ),
-  },
-
-  development: {
-    guildId: process.env.GUILD_ID || null,
-  },
+  suspiciousJoinWindowSeconds: Number.parseInt(
+    process.env.SUSPICIOUS_JOIN_WINDOW_SECONDS || '60',
+    10
+  )
 };
-
-module.exports = config;

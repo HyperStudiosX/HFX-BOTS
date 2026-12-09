@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const config = require("../config");
 
-const databasePath = path.resolve(config.database.path);
+const databasePath = path.resolve(config.databasePath);
 
 fs.mkdirSync(path.dirname(databasePath), {
   recursive: true,

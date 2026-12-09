@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-APP_NAME="HFX Invite Tracker"
 SERVICE_NAME="hfx-invite-tracker"
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_EXAMPLE="$APP_DIR/.env.example"
 ENV_FILE="$APP_DIR/.env"
+ENV_EXAMPLE="$APP_DIR/.env.example"
 LOG_FILE="$APP_DIR/install.log"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
-# ---------- HFX logo ----------
+BOT_USER="${SUDO_USER:-root}"
+BOT_GROUP="$(id -gn "$BOT_USER" 2>/dev/null || echo root)"
+NPM_BIN="$(command -v npm || true)"
+
 show_logo() {
   clear 2>/dev/null || true
   cat <<'LOGO'
@@ -28,21 +30,28 @@ LOGO
   echo
 }
 
-# ---------- Spinner ----------
+fail() {
+  echo
+  printf '[✗] %s\n' "$*"
+  printf 'Log: %s\n' "$LOG_FILE"
+  exit 1
+}
+
 spinner() {
   local pid="$1"
   local message="$2"
   local chars='|/-\'
   local i=0
+  local result=0
 
   while kill -0 "$pid" 2>/dev/null; do
-    printf "\r[%s] %s" "${chars:i++%4:1}" "$message"
+    printf '\r[%s] %s' "${chars:i%4:1}" "$message"
+    i=$((i + 1))
     sleep 0.15
   done
 
-  wait "$pid"
-  local result=$?
-  printf "\r"
+  wait "$pid" || result=$?
+  printf '\r'
   return "$result"
 }
 
@@ -54,96 +63,114 @@ run_quietly() {
   local pid=$!
 
   if spinner "$pid" "$message"; then
-    printf "[✓] %s\n" "$message"
+    printf '[✓] %s\n' "$message"
   else
-    printf "\n[✗] %s failed. Log: %s\n" "$message" "$LOG_FILE"
-    exit 1
+    printf '\n[✗] %s failed.\n' "$message"
+    fail "Check the install log for details."
   fi
 }
 
-fail() {
-  echo
-  echo "[✗] $*"
-  echo "Install log: $LOG_FILE"
-  exit 1
+prompt_value() {
+  local key="$1"
+  local default_value="$2"
+  local secret="${3:-false}"
+  local answer=""
+
+  if [[ "$secret" == "true" ]]; then
+    read -r -s -p "$key (hidden; blank = keep default): " answer
+    echo
+  else
+    read -r -p "$key [$default_value]: " answer
+  fi
+
+  if [[ -z "$answer" ]]; then
+    answer="$default_value"
+  fi
+
+  printf '%s' "$answer"
 }
 
-# ---------- Checks ----------
 show_logo
 touch "$LOG_FILE"
 
-[[ "$EUID" -eq 0 ]] || fail "Run this installer with sudo: sudo bash install.sh"
-[[ -f "$APP_DIR/package.json" ]] || fail "package.json nahi mila. Script project root mein honi chahiye."
-[[ -f "$ENV_EXAMPLE" ]] || fail ".env.example nahi mila. Pehle .env.example file add karo."
+[[ "$EUID" -eq 0 ]] || fail "Run with sudo: sudo bash install.sh"
+[[ -f "$APP_DIR/package.json" ]] || fail "package.json not found. Run this script from the project folder."
+[[ -f "$APP_DIR/config.js" ]] || fail "config.js not found."
+[[ -n "$NPM_BIN" ]] || fail "npm not found. Install Node.js 20+ and npm first."
+command -v systemctl >/dev/null 2>&1 || fail "systemctl not found; systemd is required."
 
-command -v systemctl >/dev/null 2>&1 || fail "systemctl nahi mila; systemd-based Linux required hai."
-command -v node >/dev/null 2>&1 || fail "Node.js installed nahi hai."
-command -v npm >/dev/null 2>&1 || fail "npm installed nahi hai."
+NODE_VERSION="$(node -p 'process.versions.node.split(".")[0]')"
+(( NODE_VERSION >= 20 )) || fail "Node.js 20 or newer is required. Detected: $(node --version)"
 
-NODE_BIN="$(command -v node)"
-NPM_BIN="$(command -v npm)"
+if [[ ! -f "$ENV_FILE" && ! -f "$ENV_EXAMPLE" ]]; then
+  fail "Neither .env nor .env.example exists. Create .env.example first."
+fi
 
-# ---------- Environment file ----------
-if [[ -e "$ENV_FILE" ]]; then
-  echo "[i] Existing .env found; overwrite nahi karenge."
-else
-  echo "[i] .env.example se .env create ho raha hai..."
+if [[ ! -f "$ENV_FILE" ]]; then
   cp "$ENV_EXAMPLE" "$ENV_FILE"
+  echo "[i] Created .env from .env.example."
+else
+  echo "[i] Existing .env found; its values will be used as defaults."
 fi
 
 chmod 600 "$ENV_FILE"
 
+# Read existing .env values as defaults.
+get_env_value() {
+  local key="$1"
+  local value=""
+  value="$(grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d '=' -f2- || true)"
+  value="${value%\"}"
+  value="${value#\"}"
+  value="${value%\'}"
+  value="${value#\'}"
+  printf '%s' "$value"
+}
+
 echo
-echo "Environment values enter karo. Blank chhodne par existing value rahegi."
-echo "Token/secret values terminal par hidden rahengi."
+echo "Enter your bot settings. Leave a prompt blank to keep its current value."
+echo "BOT_TOKEN input is hidden."
 echo
 
-TEMP_ENV="$(mktemp)"
-trap 'rm -f "$TEMP_ENV"' EXIT
+BOT_TOKEN="$(prompt_value BOT_TOKEN "$(get_env_value BOT_TOKEN)" true)"
+CLIENT_ID="$(prompt_value CLIENT_ID "$(get_env_value CLIENT_ID)")"
+GUILD_ID="$(prompt_value GUILD_ID "$(get_env_value GUILD_ID)")"
+PREFIX="$(prompt_value PREFIX "$(get_env_value PREFIX || echo '.')")"
+BOT_NAME="$(prompt_value BOT_NAME "$(get_env_value BOT_NAME || echo 'HFX Invite Tracker')")"
+OWNER_ID="$(prompt_value OWNER_ID "$(get_env_value OWNER_ID)")"
+DATABASE_PATH="$(prompt_value DATABASE_PATH "$(get_env_value DATABASE_PATH || echo './data/invites.db')")"
+INVITE_LOG_CHANNEL_ID="$(prompt_value INVITE_LOG_CHANNEL_ID "$(get_env_value INVITE_LOG_CHANNEL_ID)")"
+SUSPICIOUS_LOG_CHANNEL_ID="$(prompt_value SUSPICIOUS_LOG_CHANNEL_ID "$(get_env_value SUSPICIOUS_LOG_CHANNEL_ID)")"
+MIN_ACCOUNT_AGE_DAYS="$(prompt_value MIN_ACCOUNT_AGE_DAYS "$(get_env_value MIN_ACCOUNT_AGE_DAYS || echo '7')")"
+SUSPICIOUS_JOIN_WINDOW_SECONDS="$(prompt_value SUSPICIOUS_JOIN_WINDOW_SECONDS "$(get_env_value SUSPICIOUS_JOIN_WINDOW_SECONDS || echo '60')")"
 
-while IFS= read -r line || [[ -n "$line" ]]; do
-  # Comments, blank lines, and non KEY=VALUE lines are preserved.
-  if [[ "$line" =~ ^[[:space:]]*# ]] || [[ ! "$line" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*= ]]; then
-    printf '%s\n' "$line" >> "$TEMP_ENV"
-    continue
-  fi
+[[ -n "$BOT_TOKEN" ]] || fail "BOT_TOKEN is required."
+[[ -n "$CLIENT_ID" ]] || fail "CLIENT_ID is required."
 
-  key="${line%%=*}"
-  current_value="${line#*=}"
-  key="$(echo "$key" | xargs)"
+# Write a clean .env using the variable names expected by config.js.
+umask 077
+cat > "$ENV_FILE" <<ENV
+BOT_TOKEN=$BOT_TOKEN
+CLIENT_ID=$CLIENT_ID
+GUILD_ID=$GUILD_ID
+PREFIX=$PREFIX
+BOT_NAME=$BOT_NAME
+OWNER_ID=$OWNER_ID
+DATABASE_PATH=$DATABASE_PATH
+INVITE_LOG_CHANNEL_ID=$INVITE_LOG_CHANNEL_ID
+SUSPICIOUS_LOG_CHANNEL_ID=$SUSPICIOUS_LOG_CHANNEL_ID
+MIN_ACCOUNT_AGE_DAYS=$MIN_ACCOUNT_AGE_DAYS
+SUSPICIOUS_JOIN_WINDOW_SECONDS=$SUSPICIOUS_JOIN_WINDOW_SECONDS
+ENV
 
-  # Remove simple surrounding quotes for prompt display.
-  current_value="${current_value%\"}"
-  current_value="${current_value#\"}"
-  current_value="${current_value%\'}"
-  current_value="${current_value#\'}"
+chmod 600 "$ENV_FILE"
+unset BOT_TOKEN
 
-  if [[ "$key" =~ (TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY) ]]; then
-    read -r -s -p "$key (hidden; blank = keep existing): " new_value
-    echo
-  else
-    read -r -p "$key [${current_value}]: " new_value
-  fi
+# Ensure the service user can read the project and .env.
+chown "$BOT_USER:$BOT_GROUP" "$ENV_FILE"
 
-  if [[ -z "$new_value" ]]; then
-    new_value="$current_value"
-  fi
-
-  # Escape backslashes and ampersands for sed replacement.
-  escaped_value="$(printf '%s' "$new_value" | sed 's/[\/&]/\\&/g')"
-  updated_line="$(printf '%s' "$line" | sed "s|=.*|=${escaped_value}|")"
-  printf '%s\n' "$updated_line" >> "$TEMP_ENV"
-done < "$ENV_FILE"
-
-install -m 600 "$TEMP_ENV" "$ENV_FILE"
-
-# ---------- Dependencies ----------
 cd "$APP_DIR"
 run_quietly "Installing npm dependencies" "$NPM_BIN" install --omit=dev
-
-# ---------- systemd service ----------
-BOT_USER="${SUDO_USER:-root}"
-BOT_GROUP="$(id -gn "$BOT_USER" 2>/dev/null || echo root)"
 
 cat > "$SERVICE_FILE" <<SERVICE
 [Unit]
@@ -174,13 +201,15 @@ run_quietly "Enabling bot service" systemctl enable "$SERVICE_NAME"
 run_quietly "Starting bot in background" systemctl restart "$SERVICE_NAME"
 
 echo
-echo "========================================"
-echo " HFX Invite Tracker installation complete"
-echo "========================================"
+echo "=========================================="
+echo " HFX Invite Tracker installation finished"
+echo "=========================================="
 echo "Service: $SERVICE_NAME"
-echo "Project: $APP_DIR"
-echo
-echo "Bot background mein run ho raha hai."
+echo "Bot is configured to run in the background."
 echo "Install log: $LOG_FILE"
-echo "Service logs baad mein dekhne ke liye:"
+echo
+echo "Service status:"
+systemctl --no-pager --full status "$SERVICE_NAME" || true
+echo
+echo "To view bot logs later:"
 echo "  sudo journalctl -u $SERVICE_NAME -f"

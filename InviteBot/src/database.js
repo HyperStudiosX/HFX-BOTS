@@ -1,4 +1,3 @@
-
 const Database = require("better-sqlite3");
 const fs = require("fs");
 const path = require("path");
@@ -127,6 +126,7 @@ const statements = {
   getLeaderboard: db.prepare(`
     SELECT
       inviter_id,
+      inviter_id AS user_id,
       regular,
       bonus,
       fake,
@@ -146,7 +146,6 @@ function getStats(guildId, inviterId) {
 
 function getGuildSettings(guildId) {
   statements.createGuildSettings.run(guildId, Date.now());
-
   return statements.getGuildSettings.get(guildId);
 }
 

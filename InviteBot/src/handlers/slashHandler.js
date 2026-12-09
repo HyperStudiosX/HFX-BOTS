@@ -1,44 +1,37 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { Collection } = require('discord.js');
 
-const fs = require("fs");
-const path = require("path");
+module.exports = (client) => {
+  client.slashCommands = new Collection();
 
-async function loadSlashCommands(client) {
-  const commandsPath = path.join(__dirname, "../commands/slash");
+  const commandsPath = path.join(__dirname, '..', 'commands', 'slash');
 
   if (!fs.existsSync(commandsPath)) {
-    fs.mkdirSync(commandsPath, { recursive: true });
-    console.log("Created slash commands directory.");
+    console.warn('[Slash Handler] Slash commands folder not found.');
     return;
   }
 
   const commandFiles = fs
     .readdirSync(commandsPath)
-    .filter((file) => file.endsWith(".js"));
+    .filter((file) => file.endsWith('.js'));
 
   for (const file of commandFiles) {
     const filePath = path.join(commandsPath, file);
 
-    delete require.cache[require.resolve(filePath)];
+    try {
+      const command = require(filePath);
 
-    const command = require(filePath);
+      if (!command.data?.name || typeof command.execute !== 'function') {
+        console.warn(`[Slash Handler] Skipped invalid command: ${file}`);
+        continue;
+      }
 
-    if (
-      !command.data ||
-      typeof command.execute !== "function"
-    ) {
-      console.warn(`Skipping invalid slash command: ${file}`);
-      continue;
+      client.slashCommands.set(command.data.name, command);
+    } catch (error) {
+      console.error(`[Slash Handler] Failed to load ${file}:`, error);
     }
-
-    client.slashCommands.set(
-      command.data.name,
-      command
-    );
-
-    console.log(`Loaded slash command: ${command.data.name}`);
   }
-}
 
-module.exports = {
-  loadSlashCommands,
+  console.log(`[Slash Handler] Loaded ${client.slashCommands.size} slash commands.`);
 };

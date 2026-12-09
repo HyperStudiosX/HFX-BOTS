@@ -7,7 +7,7 @@ const {
 
 const config = require("./config");
 
-if (!config.bot?.token || config.bot.token === "YOUR_BOT_TOKEN") {
+if (!config.token || config.token === "YOUR_BOT_TOKEN") {
   console.error("ERROR: BOT_TOKEN is missing in .env");
   process.exit(1);
 }
@@ -49,7 +49,7 @@ async function startBot() {
     await loadSlashCommands(client);
 
     // Connect to Discord
-    await client.login(config.bot.token);
+    await client.login(config.token);
   } catch (error) {
     console.error("Failed to start bot:", error);
     process.exit(1);

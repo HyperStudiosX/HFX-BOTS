@@ -1,0 +1,21 @@
+
+{
+  "name": "hfx-invite-tracker",
+  "version": "1.0.0",
+  "description": "Advanced Discord Invite Tracker with Fake Invite Detection",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "deploy": "node src/deploy-commands.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "discord.js": "^14.19.3",
+    "dotenv": "^16.4.7"
+  }
+}

@@ -7,7 +7,7 @@ module.exports = {
   async execute(message, client) {
     if (message.author.bot || !message.guild) return;
 
-    const prefix = client.config.commands.prefix;
+    const prefix = client.config.prefix;
 
     if (!message.content.startsWith(prefix)) return;
 

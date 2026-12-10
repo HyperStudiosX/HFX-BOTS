@@ -1,4 +1,3 @@
-
 const { Events } = require("discord.js");
 
 module.exports = {
@@ -27,17 +26,14 @@ module.exports = {
     try {
       await command.execute(message, args, client);
     } catch (error) {
-      console.error(
-        `Prefix command error (${commandName}):`,
-        error
-      );
+      console.error(`Prefix command error (${commandName}):`, error);
 
       await message.reply({
         content: "❌ Command execute karte waqt error aaya.",
         allowedMentions: {
-          repliedUser: false,
-        },
+          repliedUser: false
+        }
       }).catch(() => {});
     }
-  },
+  }
 };

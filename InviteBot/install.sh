@@ -1,171 +1,207 @@
+
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-SERVICE_NAME="hfx-invite-tracker"
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVICE="hfx-invite-tracker"
+REPO_URL="https://github.com/HyperStudiosX/HFX-BOTS.git"
+REPO_ROOT="/root/HFX-BOTS"
+APP_DIR="$REPO_ROOT/InviteBot"
 ENV_FILE="$APP_DIR/.env"
 ENV_EXAMPLE="$APP_DIR/.env.example"
-LOG_FILE="$APP_DIR/install.log"
-SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
-
-BOT_USER="${SUDO_USER:-root}"
-BOT_GROUP="$(id -gn "$BOT_USER" 2>/dev/null || echo root)"
-NPM_BIN="$(command -v npm || true)"
+SERVICE_FILE="/etc/systemd/system/$SERVICE.service"
+INSTALL_LOG="/var/log/hfx-invite-tracker-install.log"
+INSTALL_URL="https://invbot.hfxdevx.cyou"
 
 show_logo() {
   clear 2>/dev/null || true
   cat <<'LOGO'
 ░█░█░█▀▀░█░█░░░▀█▀░█▀█░█░█░▀█▀░▀█▀░█▀▀░░░█▀▄░█▀█░▀█▀
 ░█▀█░█▀▀░▄▀▄░░░░█░░█░█░▀▄▀░░█░░░█░░█▀▀░░░█▀▄░█░█░░█░
-░▀░▀░▀░░░▀░▀░░░▀▀▀░▀░▀░░▀░░▀▀▀░░▀░░▀▀▀░░░▀▀░░▀▀▀░░▀░
-
+░▀░▀░▀░░░▀░▀░░░▀▀▀░▀░▀░░▀░░▀▀▀░░▀░░▀▀▀░░▀░░▀▀▀░░▀░
 LOGO
+  echo
+  echo "          HFX INVITE TRACKER VPS MANAGER"
   echo
 }
 
+ok() { echo "[✓] $*"; }
+info() { echo "[i] $*"; }
 fail() {
-  echo
-  printf '[✗] %s\n' "$*"
-  printf 'Log: %s\n' "$LOG_FILE"
+  echo "[✗] $*" >&2
+  echo "Log: $INSTALL_LOG" >&2
   exit 1
 }
 
-spinner() {
-  local pid="$1"
-  local message="$2"
-  local chars='|/-\'
-  local i=0
-  local result=0
-
-  while kill -0 "$pid" 2>/dev/null; do
-    printf '\r[%s] %s' "${chars:i%4:1}" "$message"
-    i=$((i + 1))
-    sleep 0.15
-  done
-
-  wait "$pid" || result=$?
-  printf '\r'
-  return "$result"
+read_input() {
+  [[ -r /dev/tty ]] || fail "Interactive VPS terminal required."
+  read -r -p "$1" REPLY </dev/tty
 }
 
-run_quietly() {
+run_task() {
   local message="$1"
   shift
 
-  "$@" >>"$LOG_FILE" 2>&1 &
-  local pid=$!
+  echo
+  echo "[...] $message"
 
-  if spinner "$pid" "$message"; then
-    printf '[✓] %s\n' "$message"
+  if "$@" >>"$INSTALL_LOG" 2>&1; then
+    ok "$message"
   else
-    printf '\n[✗] %s failed.\n' "$message"
-    fail "Check the install log for details."
+    fail "$message failed. Check the log."
   fi
 }
 
-prompt_value() {
+get_env() {
   local key="$1"
-  local default_value="$2"
-  local secret="${3:-false}"
-  local answer=""
+  [[ -f "$ENV_FILE" ]] || return 0
+  grep -m1 "^${key}=" "$ENV_FILE" | cut -d '=' -f2- || true
+}
 
-  if [[ "$secret" == "true" ]]; then
-    read -r -s -p "$key (hidden; blank = keep default): " answer
-    echo
+check_os() {
+  [[ -f /etc/os-release ]] || fail "Cannot detect Linux distribution."
+  . /etc/os-release
+
+  case "$ID" in
+    ubuntu|debian) ;;
+    *) fail "Only Ubuntu and Debian are supported." ;;
+  esac
+
+  command -v systemctl >/dev/null || fail "systemd is required."
+}
+
+install_dependencies() {
+  check_os
+
+  mkdir -p "$REPO_ROOT"
+  touch "$INSTALL_LOG"
+
+  run_task "Updating apt package lists" apt-get update
+  run_task "Upgrading system packages" apt-get upgrade -y
+
+  run_task "Installing Git, unzip and build tools" \
+    apt-get install -y git curl ca-certificates unzip \
+    build-essential python3 make g++
+
+  local NODE_MAJOR=0
+
+  if command -v node >/dev/null 2>&1; then
+    NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+  fi
+
+  if (( NODE_MAJOR < 20 )); then
+    run_task "Setting up Node.js 22 repository" \
+      bash -c 'curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/hfx-node-setup.sh && bash /tmp/hfx-node-setup.sh'
+
+    run_task "Installing Node.js and npm" apt-get install -y nodejs
   else
-    read -r -p "$key [$default_value]: " answer
+    ok "Node.js $(node --version) already installed."
   fi
 
-  if [[ -z "$answer" ]]; then
-    answer="$default_value"
+  command -v npm >/dev/null || fail "npm installation failed."
+  command -v git >/dev/null || fail "Git installation failed."
+}
+
+clone_repository() {
+  if [[ -d "$REPO_ROOT/.git" ]]; then
+    info "Existing HFX-BOTS repository found."
+
+    run_task "Updating repository" \
+      git -C "$REPO_ROOT" pull --ff-only origin main
+  elif [[ -e "$REPO_ROOT" ]]; then
+    fail "$REPO_ROOT exists but is not a Git repository."
+  else
+    run_task "Cloning HFX-BOTS repository" \
+      git clone --branch main --single-branch "$REPO_URL" "$REPO_ROOT"
   fi
 
-  printf '%s' "$answer"
+  [[ -f "$APP_DIR/package.json" ]] || fail "InviteBot/package.json missing."
+  [[ -f "$APP_DIR/config.js" ]] || fail "InviteBot/config.js missing."
+
+  cd "$APP_DIR"
 }
 
-show_logo
-touch "$LOG_FILE"
+setup_env() {
+  if [[ ! -f "$ENV_FILE" ]]; then
+    [[ -f "$ENV_EXAMPLE" ]] || fail ".env.example missing."
+    cp "$ENV_EXAMPLE" "$ENV_FILE"
+  fi
 
-[[ "$EUID" -eq 0 ]] || fail "Run with sudo: sudo bash install.sh"
-[[ -f "$APP_DIR/package.json" ]] || fail "package.json not found. Run this script from the project folder."
-[[ -f "$APP_DIR/config.js" ]] || fail "config.js not found."
-[[ -n "$NPM_BIN" ]] || fail "npm not found. Install Node.js 20+ and npm first."
-command -v systemctl >/dev/null 2>&1 || fail "systemctl not found; systemd is required."
+  chmod 600 "$ENV_FILE"
 
-NODE_VERSION="$(node -p 'process.versions.node.split(".")[0]')"
-(( NODE_VERSION >= 20 )) || fail "Node.js 20 or newer is required. Detected: $(node --version)"
+  echo
+  echo "Configure your Discord bot."
+  echo "Press Enter to keep existing values."
+  echo
 
-if [[ ! -f "$ENV_FILE" && ! -f "$ENV_EXAMPLE" ]]; then
-  fail "Neither .env nor .env.example exists. Create .env.example first."
-fi
+  local old_token old_client old_guild old_prefix
+  local old_name old_owner old_db old_log old_susp
+  local old_age old_window
 
-if [[ ! -f "$ENV_FILE" ]]; then
-  cp "$ENV_EXAMPLE" "$ENV_FILE"
-  echo "[i] Created .env from .env.example."
-else
-  echo "[i] Existing .env found; its values will be used as defaults."
-fi
+  old_token="$(get_env BOT_TOKEN)"
+  old_client="$(get_env CLIENT_ID)"
+  old_guild="$(get_env GUILD_ID)"
+  old_prefix="$(get_env PREFIX)"
+  old_name="$(get_env BOT_NAME)"
+  old_owner="$(get_env OWNER_ID)"
+  old_db="$(get_env DATABASE_PATH)"
+  old_log="$(get_env INVITE_LOG_CHANNEL_ID)"
+  old_susp="$(get_env SUSPICIOUS_LOG_CHANNEL_ID)"
+  old_age="$(get_env MIN_ACCOUNT_AGE_DAYS)"
+  old_window="$(get_env SUSPICIOUS_JOIN_WINDOW_SECONDS)"
 
-chmod 600 "$ENV_FILE"
+  read -r -s -p "BOT_TOKEN (hidden): " BOT_TOKEN </dev/tty
+  echo
 
-# Read existing .env values as defaults.
-get_env_value() {
-  local key="$1"
-  local value=""
-  value="$(grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d '=' -f2- || true)"
-  value="${value%\"}"
-  value="${value#\"}"
-  value="${value%\'}"
-  value="${value#\'}"
-  printf '%s' "$value"
+  # Remove accidental spaces, tabs and newline characters.
+  BOT_TOKEN="$(printf '%s' "$BOT_TOKEN" | tr -d '[:space:]')"
+  [[ -n "$BOT_TOKEN" ]] || BOT_TOKEN="$old_token"
+
+  ask() {
+    local key="$1"
+    local default="$2"
+    read -r -p "$key [$default]: " REPLY </dev/tty
+    REPLY="${REPLY//$'\r'/}"
+    [[ -n "$REPLY" ]] || REPLY="$default"
+  }
+
+  ask CLIENT_ID "$old_client"; CLIENT_ID="$REPLY"
+  ask GUILD_ID "$old_guild"; GUILD_ID="$REPLY"
+  ask PREFIX "${old_prefix:-.}"; PREFIX="$REPLY"
+  ask BOT_NAME "${old_name:-HFX Invite Tracker}"; BOT_NAME="$REPLY"
+  ask OWNER_ID "$old_owner"; OWNER_ID="$REPLY"
+  ask DATABASE_PATH "${old_db:-./data/invites.db}"; DATABASE_PATH="$REPLY"
+  ask INVITE_LOG_CHANNEL_ID "$old_log"; INVITE_LOG_CHANNEL_ID="$REPLY"
+  ask SUSPICIOUS_LOG_CHANNEL_ID "$old_susp"; SUSPICIOUS_LOG_CHANNEL_ID="$REPLY"
+  ask MIN_ACCOUNT_AGE_DAYS "${old_age:-7}"; MIN_ACCOUNT_AGE_DAYS="$REPLY"
+  ask SUSPICIOUS_JOIN_WINDOW_SECONDS "${old_window:-60}"; SUSPICIOUS_JOIN_WINDOW_SECONDS="$REPLY"
+
+  [[ -n "$BOT_TOKEN" ]] || fail "BOT_TOKEN is required."
+  [[ -n "$CLIENT_ID" ]] || fail "CLIENT_ID is required."
+
+  umask 077
+
+  {
+    printf 'BOT_TOKEN=%s\n' "$BOT_TOKEN"
+    printf 'CLIENT_ID=%s\n' "$CLIENT_ID"
+    printf 'GUILD_ID=%s\n' "$GUILD_ID"
+    printf 'PREFIX=%s\n' "$PREFIX"
+    printf 'BOT_NAME=%s\n' "$BOT_NAME"
+    printf 'OWNER_ID=%s\n' "$OWNER_ID"
+    printf 'DATABASE_PATH=%s\n' "$DATABASE_PATH"
+    printf 'INVITE_LOG_CHANNEL_ID=%s\n' "$INVITE_LOG_CHANNEL_ID"
+    printf 'SUSPICIOUS_LOG_CHANNEL_ID=%s\n' "$SUSPICIOUS_LOG_CHANNEL_ID"
+    printf 'MIN_ACCOUNT_AGE_DAYS=%s\n' "$MIN_ACCOUNT_AGE_DAYS"
+    printf 'SUSPICIOUS_JOIN_WINDOW_SECONDS=%s\n' "$SUSPICIOUS_JOIN_WINDOW_SECONDS"
+  } > "$ENV_FILE"
+
+  unset BOT_TOKEN old_token
+  chmod 600 "$ENV_FILE"
+
+  ok ".env saved."
 }
 
-echo
-echo "Enter your bot settings. Leave a prompt blank to keep its current value."
-echo "BOT_TOKEN input is hidden."
-echo
-
-BOT_TOKEN="$(prompt_value BOT_TOKEN "$(get_env_value BOT_TOKEN)" true)"
-CLIENT_ID="$(prompt_value CLIENT_ID "$(get_env_value CLIENT_ID)")"
-GUILD_ID="$(prompt_value GUILD_ID "$(get_env_value GUILD_ID)")"
-PREFIX="$(prompt_value PREFIX "$(get_env_value PREFIX || echo '.')")"
-BOT_NAME="$(prompt_value BOT_NAME "$(get_env_value BOT_NAME || echo 'HFX Invite Tracker')")"
-OWNER_ID="$(prompt_value OWNER_ID "$(get_env_value OWNER_ID)")"
-DATABASE_PATH="$(prompt_value DATABASE_PATH "$(get_env_value DATABASE_PATH || echo './data/invites.db')")"
-INVITE_LOG_CHANNEL_ID="$(prompt_value INVITE_LOG_CHANNEL_ID "$(get_env_value INVITE_LOG_CHANNEL_ID)")"
-SUSPICIOUS_LOG_CHANNEL_ID="$(prompt_value SUSPICIOUS_LOG_CHANNEL_ID "$(get_env_value SUSPICIOUS_LOG_CHANNEL_ID)")"
-MIN_ACCOUNT_AGE_DAYS="$(prompt_value MIN_ACCOUNT_AGE_DAYS "$(get_env_value MIN_ACCOUNT_AGE_DAYS || echo '7')")"
-SUSPICIOUS_JOIN_WINDOW_SECONDS="$(prompt_value SUSPICIOUS_JOIN_WINDOW_SECONDS "$(get_env_value SUSPICIOUS_JOIN_WINDOW_SECONDS || echo '60')")"
-
-[[ -n "$BOT_TOKEN" ]] || fail "BOT_TOKEN is required."
-[[ -n "$CLIENT_ID" ]] || fail "CLIENT_ID is required."
-
-# Write a clean .env using the variable names expected by config.js.
-umask 077
-cat > "$ENV_FILE" <<ENV
-BOT_TOKEN=$BOT_TOKEN
-CLIENT_ID=$CLIENT_ID
-GUILD_ID=$GUILD_ID
-PREFIX=$PREFIX
-BOT_NAME=$BOT_NAME
-OWNER_ID=$OWNER_ID
-DATABASE_PATH=$DATABASE_PATH
-INVITE_LOG_CHANNEL_ID=$INVITE_LOG_CHANNEL_ID
-SUSPICIOUS_LOG_CHANNEL_ID=$SUSPICIOUS_LOG_CHANNEL_ID
-MIN_ACCOUNT_AGE_DAYS=$MIN_ACCOUNT_AGE_DAYS
-SUSPICIOUS_JOIN_WINDOW_SECONDS=$SUSPICIOUS_JOIN_WINDOW_SECONDS
-ENV
-
-chmod 600 "$ENV_FILE"
-unset BOT_TOKEN
-
-# Ensure the service user can read the project and .env.
-chown "$BOT_USER:$BOT_GROUP" "$ENV_FILE"
-
-cd "$APP_DIR"
-run_quietly "Installing npm dependencies" "$NPM_BIN" install --omit=dev
-
-cat > "$SERVICE_FILE" <<SERVICE
+create_service() {
+  cat > "$SERVICE_FILE" <<SERVICE
 [Unit]
 Description=HFX Invite Tracker Discord Bot
 After=network-online.target
@@ -173,10 +209,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=$BOT_USER
-Group=$BOT_GROUP
+User=root
 WorkingDirectory=$APP_DIR
-ExecStart=$NPM_BIN start
+ExecStart=$(command -v npm) start
 Restart=always
 RestartSec=5
 Environment=NODE_ENV=production
@@ -187,22 +222,135 @@ StandardError=journal
 WantedBy=multi-user.target
 SERVICE
 
-chmod 644 "$SERVICE_FILE"
+  chmod 644 "$SERVICE_FILE"
 
-run_quietly "Reloading systemd" systemctl daemon-reload
-run_quietly "Enabling bot service" systemctl enable "$SERVICE_NAME"
-run_quietly "Starting bot in background" systemctl restart "$SERVICE_NAME"
+  run_task "Reloading systemd" systemctl daemon-reload
+  run_task "Enabling bot service" systemctl enable "$SERVICE"
+  run_task "Starting bot service" systemctl restart "$SERVICE"
+}
 
-echo
-echo "=========================================="
-echo " HFX Invite Tracker installation finished"
-echo "=========================================="
-echo "Service: $SERVICE_NAME"
-echo "Bot is configured to run in the background."
-echo "Install log: $LOG_FILE"
-echo
-echo "Service status:"
-systemctl --no-pager --full status "$SERVICE_NAME" || true
-echo
-echo "To view bot logs later:"
-echo "  sudo journalctl -u $SERVICE_NAME -f"
+install_bot() {
+  install_dependencies
+  clone_repository
+  setup_env
+
+  cd "$APP_DIR"
+
+  run_task "Installing npm dependencies" npm install --omit=dev
+
+  create_service
+
+  echo
+  ok "HFX Invite Tracker installation complete."
+  systemctl status "$SERVICE" --no-pager || true
+}
+
+update_bot() {
+  [[ -d "$REPO_ROOT/.git" ]] || fail "Bot is not installed."
+
+  install_dependencies
+  clone_repository
+
+  [[ -f "$ENV_FILE" ]] || fail ".env missing. Use Install first."
+
+  cd "$APP_DIR"
+
+  run_task "Updating npm dependencies" npm install --omit=dev
+  run_task "Restarting bot" systemctl restart "$SERVICE"
+
+  ok "Update complete. Existing .env preserved."
+}
+
+uninstall_bot() {
+  echo
+  echo "This will remove the systemd service."
+  read_input "Type YES to continue: "
+
+  [[ "$REPLY" == "YES" ]] || {
+    info "Uninstall cancelled."
+    return
+  }
+
+  systemctl disable --now "$SERVICE" 2>/dev/null || true
+  rm -f "$SERVICE_FILE"
+  systemctl daemon-reload
+
+  ok "Service removed."
+
+  read_input "Delete project, .env and database too? (yes/NO): "
+
+  if [[ "${REPLY,,}" == "yes" ]]; then
+    [[ "$REPO_ROOT" == "/root/HFX-BOTS" ]] || fail "Unsafe deletion path."
+    rm -rf -- "$REPO_ROOT"
+    ok "Project directory deleted."
+  else
+    info "Project files preserved."
+  fi
+}
+
+restart_bot() {
+  systemctl restart "$SERVICE"
+  ok "Bot restarted."
+}
+
+stop_bot() {
+  systemctl stop "$SERVICE"
+  ok "Bot stopped."
+}
+
+show_status() {
+  systemctl status "$SERVICE" --no-pager --full || true
+}
+
+show_logs() {
+  echo "Press Ctrl+C to return to the menu."
+  journalctl -u "$SERVICE" -f
+}
+
+main_menu() {
+  while true; do
+    show_logo
+
+    cat <<'MENU'
+  [1] Install
+  [2] Update
+  [3] Uninstall
+  [4] Restart
+  [5] Stop
+  [6] Status
+  [7] Live Logs
+  [8] Exit
+MENU
+
+    echo
+    read_input "Select option [1-8]: "
+
+    case "$REPLY" in
+      1) install_bot ;;
+      2) update_bot ;;
+      3) uninstall_bot ;;
+      4) restart_bot ;;
+      5) stop_bot ;;
+      6) show_status ;;
+      7) show_logs ;;
+      8) exit 0 ;;
+      *) echo "Invalid option." ;;
+    esac
+
+    echo
+    read_input "Press Enter to return to menu..."
+  done
+}
+
+if [[ "$EUID" -ne 0 ]]; then
+  command -v sudo >/dev/null 2>&1 || fail "Run as root."
+  echo "Re-launching with sudo..."
+  TEMP_SCRIPT="$(mktemp)"
+  curl -fsSL "$INSTALL_URL" -o "$TEMP_SCRIPT"
+  sudo bash "$TEMP_SCRIPT"
+  STATUS=$?
+  rm -f "$TEMP_SCRIPT"
+  exit "$STATUS"
+fi
+
+main_menu

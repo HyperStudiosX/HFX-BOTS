@@ -16,7 +16,7 @@ module.exports = {
     console.log("--------------------------------");
     console.log(`${client.user.tag} is now online!`);
     console.log(`Servers: ${client.guilds.cache.size}`);
-    console.log(`Prefix: ${client.config.commands.prefix}`);
+    console.log(`Prefix: ${client.config.prefix}`);
     console.log("--------------------------------");
 
     client.user.setActivity({
@@ -29,13 +29,9 @@ module.exports = {
         const initialized = await initializeGuildInvites(guild);
 
         if (initialized) {
-          console.log(
-            `Invite cache initialized: ${guild.name}`
-          );
+          console.log(`Invite cache initialized: ${guild.name}`);
         } else {
-          console.warn(
-            `Could not initialize invites: ${guild.name}`
-          );
+          console.warn(`Could not initialize invites: ${guild.name}`);
         }
       } catch (error) {
         console.error(
